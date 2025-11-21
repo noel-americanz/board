@@ -1,163 +1,263 @@
 <?php
+/**
+ * Scott Board - Service Advisor Performance Dashboard
+ *
+ * This application processes and displays performance metrics for automotive service advisors.
+ * It calculates key performance indicators (KPIs) including:
+ * - Customer Experience Index (CXI) scores
+ * - Sales performance tracking (CP sales, labor sales, parts sales)
+ * - Effective Labor Rate (ELR) calculations
+ * - Repair Order (RO) counts and forecasts
+ * - Multi-Point Inspection (MPI) data
+ * - Working days calculations excluding holidays
+ *
+ * The system integrates with PHPMailer for email notifications and processes
+ * uploaded CSV files containing CXI survey data and MPI statistics.
+ */
+
+// Import PHPMailer classes for email functionality
 use PHPMailer\PHPMailer\PHPMailer;
 use PHPMailer\PHPMailer\SMTP;
 use PHPMailer\PHPMailer\Exception;
 
+// Commented out error reporting - uncomment these lines for debugging
 ////ini_set('display_errors', 1);
 //ini_set('display_startup_errors', 1);
 ///error_reporting(E_ALL);
 
+// Verify that Composer dependencies are installed
 // Make sure composer autoload exists before requiring it to avoid a fatal 500 if missing
 if (!file_exists(__DIR__ . '/vendor/autoload.php')) {
     // You can change this to error_log(...) or show a nicer message
     die('Missing vendor/autoload.php - run composer install or upload vendor directory');
 }
+// Load Composer autoloader for dependency management
 require __DIR__ . '/vendor/autoload.php';
 
 
 
 
 
- function getAmount($money)
-
+/**
+ * Extract and normalize monetary amounts from formatted strings
+ *
+ * This function takes a money string in various formats (e.g., "$1,234.56", "1.234,56", "€1234.56")
+ * and converts it to a standardized float value. It handles:
+ * - Currency symbols
+ * - Thousand separators (commas and dots)
+ * - Decimal separators (commas and dots)
+ * - Various international money formats
+ *
+ * @param string|float|null $money - The monetary value in string format
+ * @return float - The parsed monetary value as a float
+ *
+ * Examples:
+ * - "$1,234.56" returns 1234.56
+ * - "1.234,56" returns 1234.56
+ * - "€1234" returns 1234.00
+ */
+function getAmount($money)
 {
-$money = $money ?? ''; // Default to an empty string if null
+    // Ensure $money is a string, default to empty if null
+    $money = $money ?? '';
+
+    // Remove all characters except numbers, commas, and dots
     $cleanString = preg_replace('/([^0-9\.,])/i', '', $money);
 
+    // Get string with only numbers (no separators)
     $onlyNumbersString = preg_replace('/([^0-9])/i', '', $money);
 
-
-
+    // Calculate how many separators need to be removed (all but the decimal separator)
+    // If we have 2 separators, we want to remove 1 (keeping the decimal point)
     $separatorsCountToBeErased = strlen($cleanString) - strlen($onlyNumbersString) - 1;
 
+    // Ensure separator count is not null
+    $separatorsCountToBeErased = $separatorsCountToBeErased ?? '';
 
-$separatorsCountToBeErased = $separatorsCountToBeErased ?? '';
-
-
+    // Remove thousand separators, keeping only the last separator (decimal point)
     $stringWithCommaOrDot = preg_replace('/([,\.])/', '', $cleanString, $separatorsCountToBeErased);
 
+    // Ensure the result is not null
+    $stringWithCommaOrDot = $stringWithCommaOrDot ?? '';
 
-$stringWithCommaOrDot = $stringWithCommaOrDot ?? '';
+    // Remove thousand separator if it appears before 3 or more digits
+    // This handles cases like "1,234" or "1.234" where the separator is for thousands
     $removedThousendSeparator = preg_replace('/(\.|,)(?=[0-9]{3,}$)/', '',  $stringWithCommaOrDot);
 
-
-
+    // Convert comma to dot for decimal separator and return as float
     return (float) str_replace(',', '.', $removedThousendSeparator);
-
 }
 
+/**
+ * Format a numeric amount as a US dollar string
+ *
+ * This function replaces the deprecated PHP money_format() function
+ * and formats a number as a US dollar amount with 2 decimal places.
+ *
+ * @param mixed $nill - Unused parameter (kept for compatibility with old money_format signature)
+ * @param float|int|null $amount - The amount to format
+ * @return string - Formatted string in the format "$1,234.56"
+ *
+ * Example: money_format(null, 1234.5) returns "$1,234.50"
+ */
 function money_format($nill, $amount) {
-    $amount = $amount ?? 0; // Default to 0 if $amount is null
-    $amount = (float) $amount; // Ensure $amount is a float
+    // Default to 0 if $amount is null
+    $amount = $amount ?? 0;
+    // Ensure $amount is a float
+    $amount = (float) $amount;
+    // Format with dollar sign, 2 decimals, dot for decimal separator, comma for thousands
     $formattedAmount = '$' . number_format($amount, 2, '.', ',');
     return $formattedAmount;
 }
 
-
-
+/**
+ * Round a number down to a specified precision
+ *
+ * This function rounds a number down (towards zero) to a specified number
+ * of decimal places, rather than using standard rounding rules.
+ *
+ * @param float $number - The number to round down
+ * @param int $precision - Number of decimal places (default: 3)
+ * @return float - The rounded-down number
+ *
+ * Example: round_down(1.2369, 2) returns 1.23 (not 1.24)
+ */
 function round_down($number, $precision = 3)
-
 {
-
+    // Create a multiplier (e.g., 1000 for precision 3)
     $fig = (int) str_pad('1', $precision, '0');
 
+    // Multiply, floor (round down), then divide to get the result
     return (floor($number * $fig) / $fig);
-
 }
 
+/**
+ * Perform string replacement within JSON-encoded data
+ *
+ * This function is useful for replacing values in complex arrays or objects
+ * by temporarily converting them to JSON, performing the replacement, and
+ * converting back. Note: This can modify data structure if search/replace
+ * affects JSON syntax.
+ *
+ * @param string $search - The string to search for
+ * @param string $replace - The replacement string
+ * @param mixed $subject - The array/object to search within
+ * @return mixed - The modified array/object
+ */
 function str_replace_json($search, $replace, $subject){
     return json_decode(str_replace($search, $replace, json_encode($subject)));
 }
 
-// Restored helper: converts holiday NAMES (e.g. 'new_years','thanksgiving') into actual dates for a given year.
+/**
+ * Convert holiday names to actual calendar dates for a specific year
+ *
+ * This function takes holiday identifiers (like 'new_years', 'thanksgiving', etc.)
+ * and returns the actual dates when those holidays occur in the specified year.
+ * It handles both fixed-date holidays (Christmas, New Year's) and floating holidays
+ * that are calculated based on day of week (Thanksgiving, Labor Day, etc.).
+ *
+ * Supported holidays:
+ * - Fixed dates: New Year's Day, Juneteenth, Independence Day, Veterans Day, Christmas
+ * - Floating dates: MLK Day, Presidents Day, Memorial Day, Labor Day, Columbus/Indigenous Day, Thanksgiving
+ *
+ * @param int $year - The year for which to calculate holiday dates
+ * @param array $selectedHolidays - Array of holiday name strings (e.g., ['new_years', 'thanksgiving'])
+ * @return array - Array of date strings in 'Y-m-d' format (e.g., ['2024-01-01', '2024-11-28'])
+ */
 function getHolidayDatesForYear($year, $selectedHolidays)
 {
     $dates = [];
 
+    // Loop through each selected holiday and calculate its date
     foreach ((array)$selectedHolidays as $h) {
         switch ($h) {
 
             case 'new_years':
+                // New Year's Day - Fixed date: January 1st
                 $dates[] = sprintf('%04d-01-01', $year);
                 break;
 
             case 'mlk':
             case 'mlk_day':
             case 'martin_luther_king':
-                // Third Monday of January
+                // Martin Luther King Jr. Day - Third Monday of January
                 $d = new DateTime("$year-01-01");
-                while ($d->format('N') != 1) $d->modify('+1 day'); // first Monday
-                $d->modify('+2 weeks'); // third Monday
+                while ($d->format('N') != 1) $d->modify('+1 day'); // Find first Monday
+                $d->modify('+2 weeks'); // Advance to third Monday
                 $dates[] = $d->format('Y-m-d');
                 break;
 
             case 'presidents':
             case 'washingtons_birthday':
             case 'presidents_day':
-                // Third Monday of February
+                // Presidents Day - Third Monday of February
                 $d = new DateTime("$year-02-01");
-                while ($d->format('N') != 1) $d->modify('+1 day');
-                $d->modify('+2 weeks');
+                while ($d->format('N') != 1) $d->modify('+1 day'); // Find first Monday
+                $d->modify('+2 weeks'); // Advance to third Monday
                 $dates[] = $d->format('Y-m-d');
                 break;
 
             case 'memorial_day':
-                // Last Monday of May
+                // Memorial Day - Last Monday of May
                 $d = new DateTime("$year-05-31");
-                while ($d->format('N') != 1) $d->modify('-1 day');
+                while ($d->format('N') != 1) $d->modify('-1 day'); // Go backwards from May 31 to find last Monday
                 $dates[] = $d->format('Y-m-d');
                 break;
 
             case 'juneteenth':
+                // Juneteenth - Fixed date: June 19th
                 $dates[] = sprintf('%04d-06-19', $year);
                 break;
 
             case 'fourth_july':
             case 'independence_day':
+                // Independence Day - Fixed date: July 4th
                 $dates[] = sprintf('%04d-07-04', $year);
                 break;
 
             case 'labor_day':
-                // First Monday of September
+                // Labor Day - First Monday of September
                 $d = new DateTime("$year-09-01");
-                while ($d->format('N') != 1) $d->modify('+1 day');
+                while ($d->format('N') != 1) $d->modify('+1 day'); // Find first Monday
                 $dates[] = $d->format('Y-m-d');
                 break;
 
             case 'columbus_day':
             case 'indigenous_day':
-                // Second Monday of October
+                // Columbus Day / Indigenous Peoples' Day - Second Monday of October
                 $d = new DateTime("$year-10-01");
-                while ($d->format('N') != 1) $d->modify('+1 day'); // first Monday
-                $d->modify('+1 week'); // second Monday
+                while ($d->format('N') != 1) $d->modify('+1 day'); // Find first Monday
+                $d->modify('+1 week'); // Advance to second Monday
                 $dates[] = $d->format('Y-m-d');
                 break;
 
             case 'veterans_day':
+                // Veterans Day - Fixed date: November 11th
                 $dates[] = sprintf('%04d-11-11', $year);
                 break;
 
             case 'thanksgiving':
-                // Fourth Thursday of November
+                // Thanksgiving - Fourth Thursday of November
                 $d = new DateTime("$year-11-01");
-                while ($d->format('N') != 4) $d->modify('+1 day'); // first Thursday
-                $d->modify('+3 weeks'); // fourth Thursday
+                while ($d->format('N') != 4) $d->modify('+1 day'); // Find first Thursday (N=4)
+                $d->modify('+3 weeks'); // Advance to fourth Thursday
                 $dates[] = $d->format('Y-m-d');
                 break;
 
             case 'christmas':
+                // Christmas - Fixed date: December 25th
                 $dates[] = sprintf('%04d-12-25', $year);
                 break;
 
             default:
-                // allow legacy exact dates: 2025-11-26
+                // Legacy support: allow custom dates in YYYY-MM-DD or MM-DD format
                 $maybe = trim((string)$h);
 
-                // YYYY-MM-DD
+                // Full date format: YYYY-MM-DD
                 if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $maybe)) {
                     $dates[] = $maybe;
                 }
-                // MM-DD (assume same year)
+                // Partial date format: MM-DD (assume current year)
                 elseif (preg_match('/^\d{2}-\d{2}$/', $maybe)) {
                     $dates[] = $year . '-' . $maybe;
                 }
@@ -165,48 +265,82 @@ function getHolidayDatesForYear($year, $selectedHolidays)
         }
     }
 
+    // Remove duplicate dates and re-index the array
     return array_values(array_unique($dates));
 }
 
 
-// Restored function: count working days between two dates (inclusive of start, exclusive of end as used originally).
-// Working days are Monday (1) through Saturday (6) per original behavior; Sundays are non-working.
-// $FirstDay and $LastDay accept any string DateTime constructor accepts (Y-m-d preferred).
-// $holidayNames is an array of holiday name keys used in getHolidayDatesForYear (e.g. ['new_years','thanksgiving']).
+/**
+ * Calculate the number of working days between two dates
+ *
+ * This function counts working days (Monday-Saturday) between two dates,
+ * excluding Sundays and specified holidays. This is critical for calculating
+ * sales targets, projections, and performance metrics that are based on
+ * working days rather than calendar days.
+ *
+ * Working day definition:
+ * - Monday through Saturday are working days (days 1-6)
+ * - Sunday is NOT a working day (day 7)
+ * - Holidays are NOT working days
+ *
+ * Date range behavior:
+ * - Inclusive of start date
+ * - Exclusive of end date (as per original implementation)
+ *
+ * @param string $FirstDay - Start date in any format accepted by DateTime (Y-m-d preferred)
+ * @param string $LastDay - End date in any format accepted by DateTime (Y-m-d preferred)
+ * @param array $holidayNames - Array of holiday identifier strings (e.g., ['new_years', 'thanksgiving'])
+ *                              These are converted to actual dates using getHolidayDatesForYear()
+ * @return int - Count of working days in the date range
+ *
+ * Example:
+ * - number_of_working_days('2024-01-01', '2024-01-08', ['new_years'])
+ *   Returns 5 (excludes Jan 1 holiday and Jan 7 Sunday)
+ */
 function number_of_working_days($FirstDay, $LastDay, $holidayNames = [])
 {
-    // Normalize and create DateTime objects
+    // Convert string dates to DateTime objects for easier manipulation
     $from = new DateTime($FirstDay);
     $to   = new DateTime($LastDay);
 
     // Collect holiday dates for all years spanned between from and to
+    // This handles cases where the date range spans multiple years
     $startYear = (int)$from->format('Y');
     $endYear   = (int)$to->format('Y');
 
     $holidayDates = [];
+    // Loop through each year in the range and get holidays for that year
     for ($y = $startYear; $y <= $endYear; $y++) {
         $holidayDates = array_merge($holidayDates, getHolidayDatesForYear($y, $holidayNames));
     }
-    // Normalize holiday dates to 'Y-m-d'
+    // Normalize all holiday dates to 'Y-m-d' format for comparison
     $holidayDates = array_map(function($d){ return (new DateTime($d))->format('Y-m-d'); }, array_unique(array_filter($holidayDates)));
 
-    // Working days array: Mon(1) .. Sat(6)
+    // Define working days: Monday (1) through Saturday (6)
+    // Sunday (7) is excluded as a non-working day
     $workingDays = [1,2,3,4,5,6];
 
-    // DatePeriod is exclusive of the end; add 1 day to include $to if desired by caller (original code added +1 before creating period)
+    // DatePeriod is exclusive of the end date, so add 1 day to include the last day
+    // This matches the original implementation behavior
     $to->modify('+1 day');
+    // Create a period that iterates through each day from start to end
     $period = new DatePeriod($from, new DateInterval('P1D'), $to);
 
+    // Count working days
     $count = 0;
     foreach ($period as $date) {
         $ymd = $date->format('Y-m-d');
-        $dow = (int)$date->format('N'); // 1 (Mon) .. 7 (Sun)
+        $dow = (int)$date->format('N'); // N returns ISO-8601 day: 1 (Mon) through 7 (Sun)
+
+        // Skip if this day is not a working day (Sunday)
         if (!in_array($dow, $workingDays, true)) {
             continue;
         }
+        // Skip if this day is a holiday
         if (in_array($ymd, $holidayDates, true)) {
             continue;
         }
+        // This is a working day - increment the counter
         $count++;
     }
 
@@ -215,217 +349,250 @@ function number_of_working_days($FirstDay, $LastDay, $holidayNames = [])
 
 
 
+/*
+ * ========================================================================
+ * DEBUG AND CONFIGURATION SECTION
+ * ========================================================================
+ */
+
+// Commented out error reporting - uncomment for troubleshooting
 //ini_set('display_errors', 1);
 //error_reporting(E_ALL);
 
-$DEBUG  = 0;  ///0 = off 1= on
-$DEBUGPOSTFIELD = 'NUM'; //Name of post field to display
+// Debug flag: Set to 1 to enable debug output throughout the application
+$DEBUG  = 0;  // 0 = debug off, 1 = debug on
 
-//////////////////EMAIL ALL INFO
-$debugMode = $_POST['DEBUG'] ?? ''; // Line 19
+// Debug field name: Specifies which POST field to display for debugging
+$DEBUGPOSTFIELD = 'NUM'; // Name of POST field to display when debugging
+
+/*
+ * DEBUG EMAIL FUNCTIONALITY
+ * When POST['DEBUG'] is set to 'DEBUG', this section emails all POST data
+ * to the specified email address for troubleshooting purposes.
+ */
+$debugMode = $_POST['DEBUG'] ?? '';
 if ($debugMode == 'DEBUG') {
-    $message = ""; // Ensure $message is initialized
+    $message = ""; // Initialize the email message
 
+    // Loop through all POST data and build the debug message
     foreach ($_POST as $key => $value) {
+        // Sanitize the output to prevent XSS in email
         $message .= htmlspecialchars($key, ENT_QUOTES, 'UTF-8') . ": \n" . htmlspecialchars($value, ENT_QUOTES, 'UTF-8') . "\n\n";
     }
 
+    // Send debug information via email
     mail('noel.hanback@gmail.com', 'DEBUG INFO FROM SCOTT', $message);
 }
 
-///////////////////////
-$ELRLABORSALES = $ELRLABORSALES ?? 0;  // Line 56
-$ELRLABORDISCOUNT = $ELRLABORDISCOUNT ?? 0;  // Line 58
-$ELRLABORHOURS = $ELRLABORHOURS ?? 1;  // Line 59, prevent division by zero
-$CXIArray = $CXIArray ?? []; // Line 353, ensure it's an array
-$BoardTotals = $BoardTotals ?? []; // Line 402, prevent null errors
-$HEADER_HTML1 = $HEADER_HTML1 ?? ''; // Line 497
-$CountAdvisor = $CountAdvisor ?? 0; // Line 2665
-$StoreCPROCount = $StoreCPROCount ?? 0; // Line 2706
-$STORECSINEEDED = $STORECSINEEDED ?? 0; // Line 2713
-$TOTALCPROS = $TOTALCPROS ?? 1; // Lines 2769, 2780, 2790, prevent division by zero
-$Newhoursperroarr = $Newhoursperroarr ?? []; // Line 2801
-$StoreTotalWTSALES = 0;
-$StoreTotalSales = 0;
-$TOTALCPLABORSALES = 0;
-$StoreAlignTotal = 0;
-$StoreTotalSalesTrack = 0;
-$TOTALCPLABORSALESTRACK = 0;
-$StoreTotalWTTRACK = 0;
-$STORECXISCORE = 0;
-$StoreTotalTires = 0;
-$TABLE = "";
-$EMPNUM = '';
-$Fontcolor = "#000000"; // Default to black
-// Declare and initialize variables if they're not already set
-if (!isset($CXINEEDS)) {
-    $CXINEEDS = ''; // Or any appropriate default value
-}
+/*
+ * ========================================================================
+ * VARIABLE INITIALIZATION SECTION
+ * ========================================================================
+ * This section initializes all global variables used throughout the application.
+ * Proper initialization prevents null reference errors and division by zero errors.
+ *
+ * Variable Categories:
+ * 1. ELR (Effective Labor Rate) variables
+ * 2. Sales tracking variables (store-wide and individual)
+ * 3. CXI (Customer Experience Index) variables
+ * 4. Forecast and tracking variables
+ * 5. UI and formatting variables
+ */
 
-if (!isset($StoreTotalCP)) {
-    $StoreTotalCP = 0; // Assuming this is a numeric value
-}
+// --- ELR Calculation Variables ---
+// These track labor sales, discounts, and hours for Effective Labor Rate calculations
+$ELRLABORSALES = $ELRLABORSALES ?? 0;        // Total labor sales amount
+$ELRLABORDISCOUNT = $ELRLABORDISCOUNT ?? 0;  // Total labor discounts applied
+$ELRLABORHOURS = $ELRLABORHOURS ?? 1;        // Total labor hours (default 1 to prevent division by zero)
 
-if (!isset($CurrentScore)) {
-    $CurrentScore = 0; // Assuming this is a numeric value
-}
+// --- Data Arrays ---
+$CXIArray = $CXIArray ?? [];                  // Customer Experience Index survey data from uploaded CSV
+$BoardTotals = $BoardTotals ?? [];            // Main data structure storing all advisor metrics
+$Newhoursperroarr = $Newhoursperroarr ?? [];  // Hours per RO array for calculations
 
-if (!isset($Needed)) {
-    $Needed = 0; // Assuming this is a numeric value
-}
+// --- Store-Wide Sales Totals ---
+$StoreTotalWTSALES = 0;                       // Store total "WT" (Waiter/Walk-in) sales
+$StoreTotalSales = 0;                         // Store total sales (all types)
+$TOTALCPLABORSALES = 0;                       // Total CP (Customer Pay) labor sales
+$StoreAlignTotal = 0;                         // Store total alignment sales
+$StoreTotalSalesTrack = 0;                    // Store total sales tracking/projection
+$TOTALCPLABORSALESTRACK = 0;                  // Tracked/projected CP labor sales
+$StoreTotalWTTRACK = 0;                       // Tracked/projected WT sales
+$STORECXISCORE = 0;                           // Store-wide CXI score
+$StoreTotalTires = 0;                         // Store total tire sales
+$StoreTotalCP = $StoreTotalCP ?? 0;           // Store total Customer Pay sales
 
-if (!isset($CurrentCount)) {
-    $CurrentCount = 0; // Assuming this is a numeric value
-}
+// --- HTML and Display Variables ---
+$TABLE = "";                                   // HTML table content
+$HEADER_HTML1 = $HEADER_HTML1 ?? '';          // Header HTML content
+$Fontcolor = "#000000";                       // Default font color (black)
+$EMAIL = "";                                   // Email address for notifications
 
-if (!isset($LASTADVISOR)) {
-    $LASTADVISOR = ''; // Or any appropriate default value
-}
+// --- Employee/Advisor Variables ---
+$EMPNUM = '';                                  // Current employee number being processed
+$LASTADVISOR = $LASTADVISOR ?? '';            // Track the last advisor processed
+$CountAdvisor = $CountAdvisor ?? 0;           // Count of advisors
+$CXINEEDS = $CXINEEDS ?? '';                  // CXI improvement needs message
 
-if (!isset($AlignTrack)) {
-    $AlignTrack = 0; // Assuming this is a numeric value
-}
+// --- Performance Metrics ---
+$CurrentScore = $CurrentScore ?? 0;            // Current performance score
+$Needed = $Needed ?? 0;                        // Amount/count needed to reach goal
+$CurrentCount = $CurrentCount ?? 0;            // Current count of items/ROs
 
-if (!isset($Tires)) {
-    $Tires = 0; // Assuming this is a numeric value
-}
+// --- Alignment and Tire Variables ---
+$AlignTrack = $AlignTrack ?? 0;               // Alignment sales tracking
+$Tires = $Tires ?? 0;                         // Tire count/sales
+$TiresMinPer = $TiresMinPer ?? 0;             // Minimum tire percentage target
 
-if (!isset($TiresMinPer)) {
-    $TiresMinPer = 0; // Assuming this is a numeric value
-}
+// --- Tracking and Forecast Variables ---
+$StoreTotalCPTrack = $StoreTotalCPTrack ?? 0;           // Tracked CP sales total
+$StoreHRSRO = $StoreHRSRO ?? 0;                         // Store hours per RO
+$StoreROCount = $StoreROCount ?? 0;                     // Store RO count
+$StoreELR = $StoreELR ?? 0;                             // Store Effective Labor Rate
+$StoreAlignTotalTrack = $StoreAlignTotalTrack ?? 0;     // Tracked alignment total
+$StoreCPROCount = $StoreCPROCount ?? 0;                 // CP RO count
+$STORECSINEEDED = $STORECSINEEDED ?? 0;                 // Store CSI (Customer Satisfaction Index) needed
+$TOTALCPROS = $TOTALCPROS ?? 1;                         // Total CP ROs (default 1 to prevent division by zero)
+$StoreTotalCPForecast = $StoreTotalCPForecast ?? 0;     // Store CP sales forecast
+$StoreTotalForecast = $StoreTotalForecast ?? 0;         // Store total sales forecast
+$WTTrack = $WTTrack ?? 0;                               // WT sales tracking
 
-if (!isset($StoreTotalCPTrack)) {
-    $StoreTotalCPTrack = 0; // Assuming this is a numeric value
-}
+// --- Discount and Penalty Variables ---
+$StoreZakPen = $StoreZakPen ?? 0;             // Zak penalty amount
+$ZakTotal = $ZakTotal ?? 0;                   // Zak total
+$StoreDiscounts = $StoreDiscounts ?? 0;       // Store total discounts
 
-if (!isset($StoreHRSRO)) {
-    $StoreHRSRO = 0; // Assuming this is a numeric value
-}
+// --- Holiday Configuration ---
+$HOLIDAY_LIST = [];                            // List of holidays to exclude from working days
 
-if (!isset($StoreROCount)) {
-    $StoreROCount = 0; // Assuming this is a numeric value
-}
-
-if (!isset($StoreELR)) {
-    $StoreELR = 0; // Assuming this is a numeric value
-}
-
-if (!isset($StoreAlignTotalTrack)) {
-    $StoreAlignTotalTrack = 0; // Assuming this is a numeric value
-}
-
-if (!isset($StoreZakPen)) {
-    $StoreZakPen = 0; // Assuming this is a numeric value
-}
-
-if (!isset($ZakTotal)) {
-    $ZakTotal = 0; // Assuming this is a numeric value
-}
-
-if (!isset($StoreDiscounts)) {
-    $StoreDiscounts = 0; // Assuming this is a numeric value
-}
-
-if (!isset($StoreTotalCPForecast)) {
-    $StoreTotalCPForecast = 0; // Assuming this is a numeric value
-}
-
-if (!isset($StoreTotalForecast)) {
-    $StoreTotalForecast = 0; // Assuming this is a numeric value
-}
-
-if (!isset($WTTrack)) {
-    $WTTrack = 0; // Assuming this is a numeric value
-}
-
-// Ensure the indices exist in $Msg before accessing
+// --- Message Arrays ---
+// Initialize message array for the current employee
 if (!isset($Msg[$EMPNUM])) {
-    $Msg[$EMPNUM] = ''; // Or any appropriate default value
+    $Msg[$EMPNUM] = '';                        // Performance messages for each advisor
 }
 
-// Ensure array keys are set for $BoardTotals, assuming they are numeric
+// --- BoardTotals Array Initialization ---
+// Ensure BoardTotals array structure exists for various keys
 if (!isset($BoardTotals[$EMPNUM])) {
-    $BoardTotals[$EMPNUM] = []; // Or any appropriate default value
+    $BoardTotals[$EMPNUM] = [];                // Initialize array for current employee
 }
 
+// Specific employee number placeholders
 if (!isset($BoardTotals[1176])) {
-    $BoardTotals[1176] = 0; // Assuming this is a numeric value
+    $BoardTotals[1176] = 0;                    // Specific employee ID total
 }
 
 if (!isset($BoardTotals[1662])) {
-    $BoardTotals[1662] = 0; // Assuming this is a numeric value
+    $BoardTotals[1662] = 0;                    // Specific employee ID total
 }
-// Ensure array keys are initialized before accessing them
+
+// Store-level BoardTotals keys
 if (!isset($BoardTotals['SUBLET'])) {
-    $BoardTotals['SUBLET'] = 0; // Default value, can be adjusted based on your needs
+    $BoardTotals['SUBLET'] = 0;                // Sublet work total (work sent to outside vendors)
 }
 
 if (!isset($BoardTotals['STORECSI'])) {
-    $BoardTotals['STORECSI'] = 0; // Default value, can be adjusted based on your needs
+    $BoardTotals['STORECSI'] = 0;              // Store Customer Satisfaction Index
 }
 
 if (!isset($BoardTotals['STORECOUNT'])) {
-    $BoardTotals['STORECOUNT'] = 0; // Default value, can be adjusted based on your needs
+    $BoardTotals['STORECOUNT'] = 0;            // Store count metric
 }
 
-// Initialize missing array keys
-$HOLIDAY_LIST = [];
-$EMAIL = "";
+/*
+ * ========================================================================
+ * ELR (EFFECTIVE LABOR RATE) CALCULATION SECTION
+ * ========================================================================
+ * This section processes labor data from the 'NUM' POST field to calculate
+ * the Effective Labor Rate (ELR). ELR is a key performance metric that shows
+ * how much revenue is generated per labor hour after discounts.
+ *
+ * Formula: ELR = (Total Labor Sales - Labor Discounts) / Total Labor Hours
+ */
 
-// Check if these array keys exist before using them
-if (!isset($HOLIDAY_LIST)) {
-    $HOLIDAY_LIST = [];
-}
+// Retrieve ZAK POST data (penalty/incentive tracking)
+$ZAKPOST = $_POST['ZAK'] ?? '';
 
-$ZAKPOST = $_POST['ZAK'] ?? ''; // If 'ZAK' doesn't exist, assign an empty string
-
-// Retrieve and sanitize input: Split the input by new lines if NUM is provided
+/*
+ * Parse ELR calculation data from the 'NUM' POST field
+ * The NUM field contains labor detail lines with the following structure:
+ * - Index 2: Labor sales amount
+ * - Index 7: Discount amount
+ * - Index 9: Hours worked
+ */
 $ELRCALC = isset($_POST['NUM']) && !empty(trim($_POST['NUM']))
-    ? explode("\n", trim($_POST['NUM'])) // If 'NUM' is not empty, split by new lines
-    : []; // If 'NUM' is not provided or empty, set an empty array
+    ? explode("\n", trim($_POST['NUM']))  // Split multiline input into array
+    : [];                                   // Empty array if no data provided
 
+// Process each line of ELR data
 foreach ($ELRCALC as $LINE) {
-    $LINE = preg_replace('/[A-Z]+/', '', $LINE);
-    $LINE = str_replace(',', '', $LINE);
-    $LINE = str_replace('-', '', $LINE);
+    // Clean the line: remove letters, commas, and hyphens
+    $LINE = preg_replace('/[A-Z]+/', '', $LINE);    // Remove uppercase letters
+    $LINE = str_replace(',', '', $LINE);             // Remove commas from numbers
+    $LINE = str_replace('-', '', $LINE);             // Remove hyphens
 
+    // Split the cleaned line by whitespace to get individual values
     $ERLCALC_CONT = preg_split('/\s+/', $LINE);
-    //labor is 3 8 is discount 10 is hours
 
-    // Check if the key 2 exists in the array before trying to use it
+    /*
+     * Extract and accumulate labor data from the parsed line:
+     * - Index 2: Labor sales
+     * - Index 7: Discounts
+     * - Index 9: Hours
+     */
+
+    // Add labor sales (index 2) to running total
     if (isset($ERLCALC_CONT[2])) {
         $ELRLABORSALES = $ELRLABORSALES + getAmount($ERLCALC_CONT[2]);
     } else {
-        // Handle the case where the key 2 is not set, e.g., set $ELRLABORSALES to 0 or some default value
-        $ELRLABORSALES = $ELRLABORSALES + 0; // or set to any other default value
+        $ELRLABORSALES = $ELRLABORSALES + 0;  // No value found, add zero
     }
-    // Check if key 7 exists in $ERLCALC_CONT before using it
+
+    // Add labor discounts (index 7) to running total
     if (isset($ERLCALC_CONT[7])) {
         $ELRLABORDISCOUNT = $ELRLABORDISCOUNT + getAmount($ERLCALC_CONT[7]);
     } else {
-        $ELRLABORDISCOUNT = $ELRLABORDISCOUNT + 0; // Add 0 or a default value if the key doesn't exist
+        $ELRLABORDISCOUNT = $ELRLABORDISCOUNT + 0;  // No value found, add zero
     }
 
-    // Check if key 9 exists in $ERLCALC_CONT before using it
+    // Add labor hours (index 9) to running total
     if (isset($ERLCALC_CONT[9])) {
         $ELRLABORHOURS = $ELRLABORHOURS + $ERLCALC_CONT[9];
     } else {
-        $ELRLABORHOURS = $ELRLABORHOURS + 0; // Add 0 or a default value if the key doesn't exist
+        $ELRLABORHOURS = $ELRLABORHOURS + 0;  // No value found, add zero
     }
 }
-// Check if labor hours are zero or null, and handle the case early
+
+/*
+ * Calculate Final ELR
+ * Check for zero hours to prevent division by zero error
+ */
 if ($ELRLABORHOURS === 0 || $ELRLABORHOURS === null) {
-    // If labor hours are zero or null, set FINALELR to 0
+    // No hours worked, ELR is zero
     $FINALELR = 0;
 } else {
-    // Calculate the final ELR (Effective Labor Rate) if labor hours are valid
+    // Calculate ELR: (Labor Sales - Discounts) / Hours
     $FINALELR = ($ELRLABORSALES - $ELRLABORDISCOUNT) / $ELRLABORHOURS;
 }
 
+/*
+ * ========================================================================
+ * FORM VALIDATION AND ERROR MODAL
+ * ========================================================================
+ * This section validates that required form fields are submitted.
+ * If the RAP field is missing, displays a styled error modal to the user.
+ *
+ * Required Fields:
+ * - RAP: Repair order activity report data
+ * - CXI: Customer Experience Index survey file
+ * - Other inputs as needed
+ */
+
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && empty($_POST['RAP'])) {
+    // Display error modal when required fields are missing
 echo '
 <style>
-    /* Dark overlay */
+    /* Dark overlay covering the entire page */
     #grModalOverlay {
         position: fixed;
         top: 0; left: 0;
@@ -437,7 +604,7 @@ echo '
         z-index: 9999;
     }
 
-    /* Modal box */
+    /* Modal box containing error message */
     #grModalBox {
         position: relative;
         background: #111;
@@ -453,7 +620,7 @@ echo '
         animation: grPop .25s ease-out;
     }
 
-    /* Logo in top-right */
+    /* Logo positioned in top-right corner of modal */
     #grLogo {
         position: absolute;
         top: 12px;
@@ -462,7 +629,7 @@ echo '
         opacity: 0.9;
     }
 
-    /* Close button */
+    /* Close button styled in brand colors */
     #grCloseBtn {
         background: #E4002B;
         color: #fff;
@@ -477,11 +644,12 @@ echo '
         text-align: center;
         font-size: 14px;
     }
+    /* Hover effect for close button */
     #grCloseBtn:hover {
         background: #ff1c3c;
     }
 
-    /* Pop animation */
+    /* Pop-in animation for modal appearance */
     @keyframes grPop {
         0% { transform: scale(0.85); opacity: 0; }
         100% { transform: scale(1); opacity: 1; }
@@ -491,20 +659,25 @@ echo '
 <div id="grModalOverlay">
     <div id="grModalBox">
 
+        <!-- Brand logo -->
         <img id="grLogo" src="MenuCommanderLogoWB.png" alt="Menu Commander Logo">
 
+        <!-- Error icon and title -->
         <span style="color:#E4002B; font-size:18px;">⚠ ERROR</span><br><br>
 
+        <!-- Error message -->
         <div style="text-align:center; font-size:16px; font-weight:600;">
             ONE OR MORE REQUIRED FIELDS WERE NOT FILLED IN.
         </div>
 
         <br>
 
+        <!-- Helpful hint for the user -->
         <span style="font-size:13px; color:#bbb;">
             Please complete all required inputs (CXI, RAP, etc.)
         </span>
 
+        <!-- Button to go back to form -->
         <button id="grCloseBtn" onclick="history.back();">
             CLOSE
         </button>
@@ -512,149 +685,236 @@ echo '
 </div>
 ';
 } else {
+    // All required fields are present, proceed with data processing
 
-    //get forecasts
+    /*
+     * ========================================================================
+     * DATABASE CONNECTION AND CONFIGURATION RETRIEVAL
+     * ========================================================================
+     * Connect to MySQL database to retrieve:
+     * - Performance minimums/targets (RO tracking, ELR, alignment, hours/RO, etc.)
+     * - Holiday configuration
+     * - Store-wide settings
+     */
+
+    // Database connection parameters
     $servername = "localhost";
     $username   = "jlyne_shuttle";
     $password   = "s1stanley";
     $dbname     = "jlyne_Advisor_Commander";
 
+    // Query to retrieve board configuration and targets
     $sql = "SELECT * FROM `Scott_Board`";
 
+    // Establish database connection
     $conn = new mysqli($servername, $username, $password, $dbname);
-    $result = $conn->query($sql); # Place the result into an array
+    $result = $conn->query($sql);  // Execute the query
 
-    if ($result->num_rows > 0) { #Do we actually have anything in the aformentioned array?
-        while ($row = $result->fetch_assoc()) { #Loop through any results
-            $ROTRACKMIN = $row['RO_TRACK'];
-            $ELRMIN = $row['ELR'];
-            $AlignMin = $row['ALIGN'];
-            $HRSROMIN = $row['HRSRO'];
-            $ZAKMIN = $row['ZAK'];
-            $CxiMin = $row['CXI'];
-            $TiresMin = $row['TIRES'];
+    // Process configuration data if records exist
+    if ($result->num_rows > 0) {
+        while ($row = $result->fetch_assoc()) {  // Loop through configuration rows
+            // Load performance minimum thresholds from database
+            $ROTRACKMIN = $row['RO_TRACK'];      // Minimum RO tracking target
+            $ELRMIN = $row['ELR'];                // Minimum Effective Labor Rate
+            $AlignMin = $row['ALIGN'];            // Minimum alignment sales
+            $HRSROMIN = $row['HRSRO'];            // Minimum hours per RO
+            $ZAKMIN = $row['ZAK'];                // Minimum ZAK metric
+            $CxiMin = $row['CXI'];                // Minimum CXI (Customer Experience Index) score
+            $TiresMin = $row['TIRES'];            // Minimum tire sales
 
-            // Load raw holiday field
+            /*
+             * Process Holiday Configuration
+             * The HOLIDAYS field can contain either:
+             * 1. New format: Holiday names (e.g., 'new_years,thanksgiving,christmas')
+             * 2. Legacy format: Actual dates (e.g., '2024-01-01,2024-07-04')
+             *
+             * This section normalizes both formats into holiday names for consistency.
+             */
+
+            // Load and normalize the raw holiday data
             $rawHolidays = $row['HOLIDAYS'] ?? '';
             $rawHolidays = strtolower(trim($rawHolidays));
 
-            // Ensure safe fallback
+            // Initialize holiday list
             $HOLIDAY_LIST = [];
 
-            // Split CSV into parts
+            // Split comma-separated holiday values and remove empty entries
             $parts = array_filter(array_map('trim', explode(',', $rawHolidays)));
 
             foreach ($parts as $p) {
-                // Already holiday names (new format)
+                // Check if this is already a holiday name (new format)
                 if (in_array($p, ['new_years', 'fourth_july', 'labor_day', 'thanksgiving', 'christmas'])) {
                     $HOLIDAY_LIST[] = $p;
                     continue;
                 }
 
-                // Legacy auto-detected date formats
-                if (contains($p, '-01-01')) $HOLIDAY_LIST[] = 'new_years';
-                elseif (contains($p, '-07-04')) $HOLIDAY_LIST[] = 'fourth_july';
-                elseif (contains($p, '-12-25')) $HOLIDAY_LIST[] = 'christmas';
-                // Thanksgiving (4th Thursday of November)
-                elseif (contains($p, '-11-')) $HOLIDAY_LIST[] = 'thanksgiving';
-                // Labor Day (1st Monday of Sept)
-                elseif (contains($p, '-09-')) $HOLIDAY_LIST[] = 'labor_day';
+                // Legacy format: Auto-detect holidays from date patterns
+                // Convert date patterns to holiday names
+                if (contains($p, '-01-01')) $HOLIDAY_LIST[] = 'new_years';           // January 1st
+                elseif (contains($p, '-07-04')) $HOLIDAY_LIST[] = 'fourth_july';     // July 4th
+                elseif (contains($p, '-12-25')) $HOLIDAY_LIST[] = 'christmas';       // December 25th
+                elseif (contains($p, '-11-')) $HOLIDAY_LIST[] = 'thanksgiving';      // Any November date (assume Thanksgiving)
+                elseif (contains($p, '-09-')) $HOLIDAY_LIST[] = 'labor_day';         // Any September date (assume Labor Day)
             }
 
-            // Remove duplicates
+            // Remove duplicate holiday entries
             $HOLIDAY_LIST = array_unique($HOLIDAY_LIST);
 
-            // Force array
+            // Ensure HOLIDAY_LIST is always an array (safety check)
             if (!is_array($HOLIDAY_LIST)) {
                 $HOLIDAY_LIST = [];
             }
         }
     }
 
+    // Debug checkpoint
     if ($DEBUG == 1) {
         print "step 2 complete.";
     }
 
-    $GLOBALS['EMPNUM'] = '';
-    $GLOBALS['NAME'] = '';
+    // Initialize global employee tracking variables
+    $GLOBALS['EMPNUM'] = '';  // Current employee number being processed
+    $GLOBALS['NAME'] = '';    // Current employee name being processed
 
-    //upload MPI File
+    /*
+     * ========================================================================
+     * MPI (MULTI-POINT INSPECTION) FILE UPLOAD AND PROCESSING
+     * ========================================================================
+     * MPI files contain data about vehicle inspection recommendations given to customers.
+     * This section:
+     * 1. Receives an uploaded CSV file containing MPI data
+     * 2. Validates file size (max 500KB)
+     * 3. Parses the CSV to extract usage and given percentages for each advisor
+     *
+     * MPI Metrics:
+     * - Usage %: Percentage of inspections that show items needing service
+     * - Given %: Percentage of recommended services that customer approved
+     *
+     * CSV Structure:
+     * - Column 0: Contains "sage" in data rows (identifier)
+     * - Column 1: Employee/Advisor ID
+     * - Column 10: Usage percentage
+     * - Column 19: Given percentage
+     */
+
     if (isset($_FILES["MPI"])) {
+        // Define upload directory and target file path
         $target_dir = "uploads/";
         $target_file = $target_dir . basename($_FILES["MPI"]["name"]);
-        $uploadOk = 1;
+        $uploadOk = 1;  // Upload status flag
 
-        // Check file size
+        // Validate file size (max 500KB = 500,000 bytes)
         if ($_FILES["MPI"]["size"] > 500000) {
             echo "Sorry, your file is too large.";
+            // Note: This doesn't set $uploadOk to 0, so upload may still proceed
         }
 
+        // Check if upload is allowed
         if ($uploadOk == 0) {
+            // Upload cancelled - do nothing
             //echo "Sorry, your file was not uploaded.";
         } else {
+            // Attempt to move uploaded file from temp location to permanent location
             if (move_uploaded_file($_FILES["MPI"]["tmp_name"], $target_file)) {
+                // Debug checkpoint
                 if ($DEBUG == 1) {
                     print "step 3 complete.";
                 }
+
+                // Read the entire file content
                 $file = file_get_contents($target_file, true);
+                // Split file into individual lines
                 $MPIArray = explode("\n", $file);
 
+                // Process each line of the MPI file
                 foreach ($MPIArray as $value) {
-                    //should we pull data from this line?
+                    // Split CSV line by commas
                     $MPILine = explode(",", $value);
-                    $MPIUsage = $MPILine[10] ?? '';
-                    $MPIUsage = str_replace(' %', '', $MPIUsage);
-                    $MPIGiven = $MPILine[19] ?? '';
-                    $MPIGiven = str_replace(' %', '', $MPIGiven);
 
+                    // Extract Usage percentage from column 10
+                    $MPIUsage = $MPILine[10] ?? '';
+                    $MPIUsage = str_replace(' %', '', $MPIUsage);  // Remove percentage symbol and spaces
+
+                    // Extract Given percentage from column 19
+                    $MPIGiven = $MPILine[19] ?? '';
+                    $MPIGiven = str_replace(' %', '', $MPIGiven);  // Remove percentage symbol and spaces
+
+                    // Check if this is a data row (contains "sage" in column 0)
                     if (isset($MPILine[0]) && strpos($MPILine[0], "sage") !== false) {
-                        $MPILINEDATA = str_replace('"', '', $MPILine[1] ?? '');
-                        $MPILINEDATA = str_replace('-', '', $MPILINEDATA);
-                        $line = explode(' ', $MPILINEDATA);
-                        $MPILINEDATA = $line[0] ?? '';
+                        // Extract and clean employee ID from column 1
+                        $MPILINEDATA = str_replace('"', '', $MPILine[1] ?? '');  // Remove quotes
+                        $MPILINEDATA = str_replace('-', '', $MPILINEDATA);       // Remove hyphens
+                        $line = explode(' ', $MPILINEDATA);                      // Split by spaces
+                        $MPILINEDATA = $line[0] ?? '';                           // Take first part (employee ID)
+
+                        // Store MPI data in array indexed by employee ID
                         $MPI[$MPILINEDATA]['Usage'] = $MPIUsage;
                         $MPI[$MPILINEDATA]['Given'] = $MPIGiven;
                     }
                 }
             } else {
+                // File upload failed
                 //echo "Sorry!, there was an error uploading " . $_FILES["MPI"]["name"];
             }
         }
 
+        // Debug checkpoint
         if ($DEBUG == 1) {
             print "step 4 complete.";
         }
     }
-    ///////////////////end mpi upload
+    // End MPI file upload section
 
-    //upload CXi File
+    /*
+     * ========================================================================
+     * CXI (CUSTOMER EXPERIENCE INDEX) FILE UPLOAD
+     * ========================================================================
+     * CXI files contain customer satisfaction survey data. This section:
+     * 1. Receives an uploaded CSV file with survey results
+     * 2. Validates file size (max 500KB)
+     * 3. Parses the CSV using PHP's built-in CSV functions
+     *
+     * The CXI score is a critical metric measuring customer satisfaction
+     * typically on a 5-point scale. Scores above 4.5 are generally considered good.
+     */
+
     if (isset($_FILES["CXI"])) {
+        // Define upload directory and target file path
         $target_dir = "uploads/";
         $target_file = $target_dir . basename($_FILES["CXI"]["name"]);
-        $uploadOk = 1;
+        $uploadOk = 1;  // Upload status flag
 
-        // Check file size
+        // Validate file size (max 500KB)
         if ($_FILES["CXI"]["size"] > 500000) {
+            // File too large warning (currently commented out)
             //echo "Sorry, your file is too large.";
-            // $uploadOk = 0;
+            // Note: Upload may still proceed as $uploadOk is not set to 0
         }
 
+        // Check if upload is allowed
         if ($uploadOk == 0) {
+            // Upload cancelled
             // echo "Sorry, your file was not uploaded.";
         } else {
+            // Attempt to move uploaded file to permanent location
             if (move_uploaded_file($_FILES["CXI"]["tmp_name"], $target_file)) {
+                // Parse CSV file into array
+                // array_map('str_getcsv', file()) reads file and parses each line as CSV
                 $CXIArray = array_map('str_getcsv', file($target_file));
             } else {
+                // File upload failed
                 //echo "Sorry, there was an error uploading " . $_FILES["CXI"]["name"];
             }
         }
-    } // end cxi upload
+    } // End CXI file upload
 
+    // Debug checkpoint
     if ($DEBUG == 1) {
         print "step 5 complete.";
     }
-    $EmailHeader = '';
 
+    // Initialize email template variables
+    $EmailHeader = '';
     $EmailFooter = '  </table>
 
 </div>
@@ -663,131 +923,241 @@ echo '
 
 </html>';
 
-    ///////////////////calculate CXI from the given file
-    // Dynamically find columns in the uploaded CSV file
+    /*
+     * ========================================================================
+     * CXI DATA PROCESSING AND CALCULATION
+     * ========================================================================
+     * This section processes the uploaded CXI CSV file to:
+     * 1. Dynamically locate the "Advisor ID" and "Overall Experience (Service)" columns
+     * 2. Calculate individual advisor CXI scores
+     * 3. Calculate store-wide CXI average
+     *
+     * CXI scores are averaged across all surveys for each advisor.
+     * Store score is the average of all survey responses store-wide.
+     */
+
+    // Flags to track whether required columns were found in CSV header
     $headerFound = false;
     $overallExperienceFound = false;
 
+    // Process each row of the CXI data
     foreach ($CXIArray as $rowIndex => $row) {
-        if ($rowIndex === 0) { // Assuming the header is in the first row
+        if ($rowIndex === 0) {
+            // First row: Find the column indices for Advisor ID and Overall Experience
             foreach ($row as $index => $header) {
+                // Case-insensitive search for "Advisor ID" column
                 if (strcasecmp($header, 'Advisor ID') === 0) {
                     $advisorIdColumnIndex = $index;
                     $headerFound = true;
                 }
+                // Case-insensitive search for "Overall Experience (Service)" column
                 if (strcasecmp($header, 'Overall Experience (Service)') === 0) {
                     $overallExperienceColumnIndex = $index;
                     $overallExperienceFound = true;
                 }
             }
         } else {
-            // Process the data in each row
+            // Data rows: Process survey responses
+            // Validate that required columns were found
             if (!$headerFound || !$overallExperienceFound) {
                 echo "Advisor ID or Overall Experience (Service) column not found in the CSV file!";
                 break;
             }
 
+            // Skip duplicate header rows that might exist within the file
             if (($row[$advisorIdColumnIndex] ?? '') == 'Advisor ID') {
-                // Skip header row within file
                 continue;
             }
 
+            // Extract advisor number and experience score from this row
             $advisorNum = $row[$advisorIdColumnIndex] ?? '';
             $overallExperience = $row[$overallExperienceColumnIndex] ?? 0;
 
-            // Ensure $BoardTotals[$advisorNum] is an array before assigning values
+            // Initialize advisor's data array if it doesn't exist
             if (!isset($BoardTotals[$advisorNum]) || !is_array($BoardTotals[$advisorNum])) {
-                $BoardTotals[$advisorNum] = []; // Initialize as an empty array
+                $BoardTotals[$advisorNum] = [];
             }
 
-            // Ensure 'CXI' key exists and has a numeric value
+            // Initialize CXI score accumulator if it doesn't exist
             if (!isset($BoardTotals[$advisorNum]['CXI'])) {
-                $BoardTotals[$advisorNum]['CXI'] = 0; // Default value
+                $BoardTotals[$advisorNum]['CXI'] = 0;
             }
 
+            // Handle null experience scores
             if ($overallExperience == null) {
                 $overallExperience = 0;
             }
+
+            // Add this survey's score to the advisor's total
             $BoardTotals[$advisorNum]['CXI'] = $overallExperience + $BoardTotals[$advisorNum]['CXI'];
+            // Increment the advisor's survey count
             $BoardTotals[$advisorNum]['SurveyCount'] = ($BoardTotals[$advisorNum]['SurveyCount'] ?? 0) + 1;
+
+            // If this was a valid response (non-zero), add to store totals
             if ($overallExperience !== 0) {
                 $BoardTotals['StoreTotalSurveys'] = ($BoardTotals['StoreTotalSurveys'] ?? 0) + 1;
                 $BoardTotals['StoreTotalSurveyScore'] = ($BoardTotals['StoreTotalSurveyScore'] ?? 0) + $overallExperience;
             }
 
-            $BoardTotals[$advisorNum]['CXIScore'] = number_format(($BoardTotals[$advisorNum]['CXI'] ?? 0) / ($BoardTotals[$advisorNum]['SurveyCount'] ?? 1), 2, '.', '');
+            // Calculate advisor's average CXI score (total points / number of surveys)
+            $BoardTotals[$advisorNum]['CXIScore'] = number_format(
+                ($BoardTotals[$advisorNum]['CXI'] ?? 0) / ($BoardTotals[$advisorNum]['SurveyCount'] ?? 1),
+                2, '.', ''
+            );
         }
     }
 
-    // Check and calculate store CXI score safely
+    /*
+     * Calculate Store-Wide CXI Score
+     * This is the average of all customer survey responses across all advisors.
+     */
     if (isset($BoardTotals['StoreTotalSurveyScore']) && isset($BoardTotals['StoreTotalSurveys']) && $BoardTotals['StoreTotalSurveys'] != 0) {
+        // Calculate average: Total points / Total surveys
         $STORECXISCORE = $BoardTotals['StoreTotalSurveyScore'] / $BoardTotals['StoreTotalSurveys'];
+        // Round down to nearest decimal
         $STORECXISCORE = round_down($STORECXISCORE);
+        // Round to 1 decimal place for display
         $STORECXISCORE = round($STORECXISCORE, 1);
     } else {
+        // No surveys available, score is zero
         $STORECXISCORE = 0;
     }
+
+    /*
+     * ========================================================================
+     * ADVISOR FORECAST RETRIEVAL
+     * ========================================================================
+     * Load individual advisor forecasts (sales targets) from database.
+     * These are used to compare actual performance against expected performance.
+     */
 
     $sql = "SELECT * FROM `Scott_Advisors`";
     $conn = new mysqli($servername, $username, $password, $dbname);
     $result = $conn->query($sql);
 
+    // Load forecast data for each advisor
     if ($result->num_rows > 0) {
         while ($row = $result->fetch_assoc()) {
+            // Store CP (Customer Pay) sales forecast for this advisor
             $ADVISOR[$row['ID']]['CPFORECAST'] = $row['CPFORECAST'];
+            // Store total sales forecast for this advisor
             $ADVISOR[$row['ID']]['TOTALFORECAST'] = $row['TOTALFORECAST'];
+            // Store advisor ranking
             $ADVISOR['Name']['RANK'] = $row['RANK'];
         }
     }
+
+    // Debug checkpoint
     if ($DEBUG == 1) {
         print "step 7 complete.";
     }
 
+    /*
+     * ========================================================================
+     * WORKING DAYS CALCULATION
+     * ========================================================================
+     * Calculate working days for the current month to enable accurate:
+     * - Sales projections (e.g., if 10 days worked with $5000 sales, project $15000 for 30 working days)
+     * - Performance tracking
+     * - Target calculations
+     *
+     * This calculation excludes Sundays and configured holidays.
+     */
+
+    // Set locale for money formatting
     setlocale(LC_MONETARY, 'en_US.UTF-8');
 
+    // Initialize working day tracking variables
     $WorkingDaysLeft = '';
     $WorkingDaysWorked = '';
 
+    // Get key dates for the current month
     $FirstDayofMonth = new DateTime('first day of this month');
     $LastDayofMonth = new DateTime('last day of this month');
     $Today = new DateTime('today');
 
+    // Convert DateTime objects to Y-m-d format strings
     $FirstDayofMonth = $FirstDayofMonth->format('Y-m-d');
     $LastDayofMonth = $LastDayofMonth->format('Y-m-d');
     $Today = $Today->format('Y-m-d');
 
+    // Calculate working days from start of month to today
     $TotalWorkingDaysUsed = number_of_working_days($FirstDayofMonth, $Today, $HOLIDAY_LIST);
-    $TotalWorkingDaysUsed = $TotalWorkingDaysUsed - 1;
+    $TotalWorkingDaysUsed = $TotalWorkingDaysUsed - 1;  // Subtract 1 to exclude today
 
+    // Calculate working days remaining in the month
     $WorkingDaysLeft = number_of_working_days($Today, $LastDayofMonth, $HOLIDAY_LIST);
     $TotalWorkingLeft = number_of_working_days($Today, $LastDayofMonth, $HOLIDAY_LIST);
+
+    // Calculate total working days in the entire month
     $TotalWorkingDays = number_of_working_days($FirstDayofMonth, $LastDayofMonth, $HOLIDAY_LIST);
 
+    // Build header HTML showing working day statistics
     $HEADER_HTML1 .= "Days worked = " . $TotalWorkingDaysUsed . "&nbsp;&nbsp;&nbsp;";
     $HEADER_HTML1 .= "Days left = " . $WorkingDaysLeft . "&nbsp;&nbsp;&nbsp;";
     $HEADER_HTML1 .= "Total Working days = " . $TotalWorkingDays . "<br><br><br>";
 
+    // Display the header
     echo $HEADER_HTML1;
 
+    /*
+     * Calculate Store Projected Gross Sales
+     * Formula: (Current Sales / Days Worked) * Total Working Days
+     * This projects end-of-month sales based on current performance rate.
+     */
     $storeProjectedGross = isset($_POST['STOREPROJECTEDGROSS']) ? floatval($_POST['STOREPROJECTEDGROSS']) : 0;
 
     if ($TotalWorkingDaysUsed != 0) {
+        // Project total sales: (current sales / days worked) * total days in month
         $STOREPROJECTEDGROSS = ($storeProjectedGross / $TotalWorkingDaysUsed) * $TotalWorkingDays;
     } else {
-        $STOREPROJECTEDGROSS = 0; // Prevent division by zero
+        // No days worked yet, projection is zero
+        $STOREPROJECTEDGROSS = 0;
     }
 
-    $RAPContent = $_POST['RAP'] ?? ''; // Fallback to an empty string if $_POST['RAP'] is not set
+    /*
+     * ========================================================================
+     * RAP (REPAIR ORDER ACTIVITY PERFORMANCE) DATA PROCESSING
+     * ========================================================================
+     * The RAP report is the primary data source containing:
+     * - Individual advisor sales and performance metrics
+     * - Repair order counts
+     * - Labor hours and rates
+     * - Parts sales
+     * - Overall sales totals
+     *
+     * This section extracts:
+     * 1. Store-wide totals from the RECAP lines
+     * 2. Individual advisor performance data
+     *
+     * RAP Format: Text-based report with columns separated by spaces
+     * Example line: "1234 SMITH C 25 125.5 3.2 80.50 10500 420"
+     *               [EmpID] [Name] [Type] [ROs] [Hours] [HrsPerRO] [LaborRate] [Sales] [PartsPerRO]
+     */
+
+    // Retrieve RAP data from POST
+    $RAPContent = $_POST['RAP'] ?? '';
+
+    /*
+     * STEP 1: Extract Store-Wide CP (Customer Pay) Totals
+     * Search for "RECAP TOTAL" lines which contain store-wide summaries
+     * Pattern matches: RECAP TOTAL [TYPE] [RO_COUNT] [HOURS] [HOURS_PER_RO] [LABOR_SALES]
+     */
     $linesa = preg_grep(
         '/(RECAP TOTAL) ([A-Z]) ([0-9]+) ([0-9]+) ([0-9]+.?[0-9]+?) ([0-9]+.?[0-9]+?) /',
         explode("\n", $RAPContent)
     );
 
+    // Process RECAP TOTAL lines
     foreach ($linesa as $linea) {
         $AdvisorLinea = explode(' ', $linea);
+
+        // Find the Customer Pay (C) recap line for store totals
         if ($AdvisorLinea[0] == "RECAP" && $AdvisorLinea[2] == "C") {
-            $STOREHOURSPER = $AdvisorLinea[6];
-            $TOTALCPLABORSALES = $AdvisorLinea[7];
+            $STOREHOURSPER = $AdvisorLinea[6];        // Store-wide hours per RO average
+            $TOTALCPLABORSALES = $AdvisorLinea[7];    // Total CP labor sales for the store
+
+            // Project CP labor sales for the full month
             if ($TotalWorkingDaysUsed > 0) {
                 $TOTALCPLABORSALESTRACK = ($TOTALCPLABORSALES / $TotalWorkingDaysUsed) * $TotalWorkingDays;
             } else {
@@ -796,23 +1166,57 @@ echo '
         }
     }
 
-    $RAPContent = $_POST['RAP'] ?? ''; // Ensure $RAPContent is always a string
+    /*
+     * STEP 2: Extract Individual Advisor Performance Data
+     * Search for lines containing advisor data (employee ID, name, type, metrics)
+     * Pattern matches: [EMPID] [NAME] [TYPE] [RO_COUNT] [METRICS...]
+     *
+     * Work Types:
+     * - C: Customer Pay (retail customers)
+     * - W: Warranty (manufacturer warranty work)
+     * - I: Internal/Other work
+     */
 
+    // Retrieve RAP content again (redundant but kept for code flow)
+    $RAPContent = $_POST['RAP'] ?? '';
+
+    // Extract lines matching advisor data pattern
     $lines = preg_grep(
         '/([0-9][0-9][0-9][0-9]?) ([A-Z]+\s?\-?[A-Z]+?) ([A-Z]) ([0-9]+) ([0-9].*) /',
         explode("\n", $RAPContent)
     );
 
-    // Further processing of $lines if needed
+    // Handle special case: Replace "PANTOJA C" with "PANTOJA_CASTILLO" to avoid parsing issues
+    // (The "C" would be mistaken for a work type instead of part of the name)
     $lines = str_replace_json("PANTOJA C", "PANTOJA_CASTILLO", $lines);
 
+    /*
+     * ========================================================================
+     * MAIN ADVISOR DATA PROCESSING LOOP
+     * ========================================================================
+     * Process each advisor's performance line from the RAP report.
+     * For each advisor, this section:
+     * 1. Parses the line to extract metrics (ROs, sales, hours, etc.)
+     * 2. Calculates performance indicators and color-codes them (red/green)
+     * 3. Generates performance messages
+     * 4. Stores data in the BoardTotals array for display
+     * 5. Calculates projections based on working days
+     */
+
     foreach ($lines as $line) {
+        // Split the line by spaces to get individual data fields
         $AdvisorLine = explode(' ', $line);
 
+        // Debug checkpoint
         if ($DEBUG == 1) {
             print "step 8 complete.";
         }
 
+        /*
+         * Parse advisor line based on format
+         * Some advisors have different line formats (with/without work type in position 2)
+         * Work types: C (Customer Pay), W (Warranty), I (Internal)
+         */
         if ($AdvisorLine[2] !== "C" AND $AdvisorLine[2] !== "W" AND $AdvisorLine[2] !== "I") {
             if (($key = array_search($AdvisorLine[2], $AdvisorLine)) !== false) {
                 unset($AdvisorLine[2]);
