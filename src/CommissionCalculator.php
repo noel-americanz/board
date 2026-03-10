@@ -147,7 +147,7 @@ final class CommissionCalculator
         if ($pay['cxi_enabled']   && Helpers::isGreen((string)($advisor['CXIScore']        ?? ''))) $multiplier += $pay['cxi_bonus'];
         if ($pay['mpi_enabled']   && Helpers::isGreen((string)($advisor['MPI']['Given']    ?? ''))) $multiplier += $pay['mpi_amount'] / 2;
         if ($pay['zak_enabled']   && Helpers::isGreen((string)($advisor['ZAK']             ?? ''))) $multiplier += $pay['zak_amount'];
-        if ($pay['tires_enabled'] && (int)Helpers::stripColor((string)($advisor['TIRES']   ?? '0')) >= 40) $multiplier += $pay['tires_amount'];
+        if ($pay['tires_enabled'] && Helpers::isGreen((string)($advisor['TIREPERC']          ?? ''))) $multiplier += $pay['tires_amount'];
         if ($pay['align_enabled'] && Helpers::isGreen((string)($advisor['ALIGNPERC']       ?? ''))) $multiplier += $pay['align_amount'];
 
         $wtRate = $pay['warranty_rate'] / 100;

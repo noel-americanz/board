@@ -43,7 +43,7 @@ final class BoardBuilder
     private float $storeTotalWTTrack    = 0.0;
     private float $storeTotalCPLabor    = 0.0;
     private float $storeTotalCPLaborTrack = 0.0;
-    private int   $totalCpRos           = 1; // start at 1 to avoid div/0
+    private int   $totalCpRos           = 0;
     private int   $storeCpRoCount       = 0;
     private float $storeAlignTotal      = 0.0;
     private float $storeAlignTrack      = 0.0;

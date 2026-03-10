@@ -41,7 +41,7 @@ final class Helpers
     /** Round down to given decimal precision. */
     public static function roundDown(float $number, int $precision = 3): float
     {
-        $factor = (int)str_pad('1', $precision, '0');
+        $factor = (int)str_pad('1', $precision + 1, '0');
         return floor($number * $factor) / $factor;
     }
 

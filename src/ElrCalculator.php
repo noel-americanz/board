@@ -24,7 +24,7 @@ final class ElrCalculator
     {
         $totalLaborSales    = 0.0;
         $totalLaborDiscount = 0.0;
-        $totalHours         = 1.0; // start at 1 to prevent divide-by-zero
+        $totalHours         = 0.0;
 
         $lines = explode("\n", trim($numText));
 
@@ -35,7 +35,7 @@ final class ElrCalculator
             $parts = preg_split('/\s+/', trim($line));
 
             $totalLaborSales    += Helpers::parseMoney($parts[2] ?? '');
-            $totalLaborDiscount += Helpers::parseMoney($parts[7] ?? '');
+            $totalLaborDiscount += Helpers::parseMoney($parts[8] ?? ''); // col 8 = labor discount (col 7 = parts discount)
             $totalHours         += (float)($parts[9] ?? 0);
         }
 
