@@ -5,15 +5,8 @@ declare(strict_types=1);
  * Reads and writes the per-dealer pay structure.
  * Returns an array of floats/bools used by CommissionCalculator.
  */
-final class PayStructureRepository
+final class PayStructureRepository extends Repository
 {
-    private Database $db;
-
-    public function __construct(Database $db)
-    {
-        $this->db = $db;
-    }
-
     public function get(int $dealerId): array
     {
         $row = $this->db->fetchOne(
@@ -58,12 +51,7 @@ final class PayStructureRepository
     {
         $d = $this->sanitize($post);
 
-        $existing = $this->db->fetchOne(
-            'SELECT id FROM `PayStructure` WHERE `dealer_id` = ?',
-            [$dealerId]
-        );
-
-        if ($existing) {
+        if ($this->existsForDealer('PayStructure', $dealerId)) {
             $this->db->execute(
                 'UPDATE `PayStructure` SET
                     `base_rate`         = ?, `warranty_rate`     = ?,
@@ -145,12 +133,7 @@ final class PayStructureRepository
         $agEnabled = isset($post['commodities_all_green_enabled']) ? 1 : 0;
         $agAmount  = max(0.0, (float)($post['commodities_all_green_amount'] ?? 1));
 
-        $existing = $this->db->fetchOne(
-            'SELECT id FROM `PayStructure` WHERE `dealer_id` = ?',
-            [$dealerId]
-        );
-
-        if ($existing) {
+        if ($this->existsForDealer('PayStructure', $dealerId)) {
             $this->db->execute(
                 'UPDATE `PayStructure` SET
                     `commodities_enabled`           = ?,

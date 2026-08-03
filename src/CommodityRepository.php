@@ -4,15 +4,8 @@ declare(strict_types=1);
 /**
  * CRUD for per-dealer commodity tracking items.
  */
-final class CommodityRepository
+final class CommodityRepository extends Repository
 {
-    private Database $db;
-
-    public function __construct(Database $db)
-    {
-        $this->db = $db;
-    }
-
     /** All active items for a dealer, ordered by sort_order. */
     public function getAll(int $dealerId): array
     {
@@ -85,11 +78,7 @@ final class CommodityRepository
             : 'count';
 
         // Clean up prefixes: uppercase, strip spaces, deduplicate
-        $raw = array_filter(array_map(
-            fn($s) => strtoupper(trim($s)),
-            explode(',', $p['part_prefixes'] ?? '')
-        ));
-        $prefixes = implode(',', array_unique(array_values($raw)));
+        $prefixes = implode(',', Helpers::splitCsv($p['part_prefixes'] ?? '', true));
 
         return [
             'name'           => substr(trim($p['name'] ?? ''), 0, 100),

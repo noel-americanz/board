@@ -32,6 +32,25 @@ final class Helpers
         return (float)str_replace(',', '.', $clean ?? '');
     }
 
+    /** Normalize an email for storage/lookup: lowercased and trimmed. */
+    public static function normalizeEmail(string $email): string
+    {
+        return strtolower(trim($email));
+    }
+
+    /**
+     * Split a comma-separated string into a list of non-empty, trimmed values.
+     * When $upper is true each value is upper-cased; duplicates are removed.
+     */
+    public static function splitCsv(string $csv, bool $upper = false): array
+    {
+        $parts = array_map(
+            static fn($s) => $upper ? strtoupper(trim($s)) : trim($s),
+            explode(',', $csv)
+        );
+        return array_values(array_unique(array_filter($parts, static fn($s) => $s !== '')));
+    }
+
     /** Format a float as a USD dollar string: $1,234.56 */
     public static function formatMoney(float $amount): string
     {

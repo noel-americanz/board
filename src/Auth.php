@@ -26,7 +26,7 @@ final class Auth
         $db   = Database::getInstance();
         $user = $db->fetchOne(
             'SELECT * FROM `Users` WHERE `email` = ? AND `active` = 1',
-            [strtolower(trim($email))]
+            [Helpers::normalizeEmail($email)]
         );
 
         if (!$user || !password_verify($password, $user['password_hash'])) {
