@@ -41,6 +41,13 @@ final class Database
         return $rows[0] ?? null;
     }
 
+    /** Fetch a single column across all rows as a flat, re-indexed array. */
+    public function fetchColumn(string $sql, array $params = [], string $column = ''): array
+    {
+        $rows = $this->fetchAll($sql, $params);
+        return $column === '' ? [] : array_values(array_column($rows, $column));
+    }
+
     public function execute(string $sql, array $params = []): int
     {
         $stmt = $this->pdo->prepare($sql);

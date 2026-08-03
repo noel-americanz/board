@@ -4,15 +4,8 @@ declare(strict_types=1);
 /**
  * Reads and writes per-dealer alignment and tire op-codes.
  */
-final class OpCodesRepository
+final class OpCodesRepository extends Repository
 {
-    private Database $db;
-
-    public function __construct(Database $db)
-    {
-        $this->db = $db;
-    }
-
     public function get(int $dealerId): array
     {
         $row = $this->db->fetchOne(
@@ -47,12 +40,7 @@ final class OpCodesRepository
         $alignOpcode = strtoupper(trim($alignOpcode)) ?: '4WA';
         $tiresJson   = json_encode($cleanTires);
 
-        $existing = $this->db->fetchOne(
-            'SELECT id FROM `OpCodes` WHERE `dealer_id` = ?',
-            [$dealerId]
-        );
-
-        if ($existing) {
+        if ($this->existsForDealer('OpCodes', $dealerId)) {
             $this->db->execute(
                 'UPDATE `OpCodes` SET `align_opcode` = ?, `tire_opcodes` = ? WHERE `dealer_id` = ?',
                 [$alignOpcode, $tiresJson, $dealerId]

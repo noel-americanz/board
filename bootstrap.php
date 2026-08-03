@@ -14,6 +14,7 @@ if (file_exists(__DIR__ . '/phpmailer/PHPMailer.php')) {
 // ── Source classes ────────────────────────────────────────────────────────────
 foreach ([
     'Config', 'Database', 'Auth', 'Helpers', 'WorkingDays',
+    'Repository',
     'DealerRepository', 'UserRepository', 'AdvisorRepository',
     'SettingsRepository', 'PayStructureRepository', 'OpCodesRepository', 'CommodityRepository', 'CommodityParser', 'CommodityTierRepository', 'CxiProcessor', 'MpiProcessor',
     'RapParser', 'AlignTireParser', 'ElrCalculator', 'ZakParser',

@@ -1,15 +1,8 @@
 <?php
 declare(strict_types=1);
 
-final class UserRepository
+final class UserRepository extends Repository
 {
-    private Database $db;
-
-    public function __construct(Database $db)
-    {
-        $this->db = $db;
-    }
-
     public function getAll(): array
     {
         return $this->db->fetchAll(
@@ -40,7 +33,7 @@ final class UserRepository
     {
         return $this->db->fetchOne(
             'SELECT * FROM `Users` WHERE `email` = ?',
-            [strtolower(trim($email))]
+            [Helpers::normalizeEmail($email)]
         );
     }
 
@@ -49,7 +42,7 @@ final class UserRepository
         $this->db->execute(
             'INSERT INTO `Users` (`dealer_id`, `role`, `name`, `email`, `password_hash`, `active`, `created_at`)
              VALUES (?, ?, ?, ?, ?, 1, NOW())',
-            [$dealerId, $role, $name, strtolower(trim($email)), Auth::hashPassword($password)]
+            [$dealerId, $role, $name, Helpers::normalizeEmail($email), Auth::hashPassword($password)]
         );
         return (int)$this->db->lastInsertId();
     }
@@ -58,7 +51,7 @@ final class UserRepository
     {
         $this->db->execute(
             'UPDATE `Users` SET `name` = ?, `email` = ? WHERE `id` = ?',
-            [$name, strtolower(trim($email)), $id]
+            [$name, Helpers::normalizeEmail($email), $id]
         );
     }
 
@@ -82,7 +75,7 @@ final class UserRepository
     {
         $row = $this->db->fetchOne(
             'SELECT id FROM `Users` WHERE `email` = ? AND `id` != ?',
-            [strtolower(trim($email)), $excludeId]
+            [Helpers::normalizeEmail($email), $excludeId]
         );
         return $row !== null;
     }
@@ -90,11 +83,11 @@ final class UserRepository
     /** All active manager emails for a dealer (non-empty only). */
     public function getManagerEmails(int $dealerId): array
     {
-        $rows = $this->db->fetchAll(
+        return $this->db->fetchColumn(
             'SELECT `email` FROM `Users`
              WHERE `dealer_id` = ? AND `active` = 1 AND `email` != ""',
-            [$dealerId]
+            [$dealerId],
+            'email'
         );
-        return array_column($rows, 'email');
     }
 }

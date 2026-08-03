@@ -1,15 +1,8 @@
 <?php
 declare(strict_types=1);
 
-final class DealerRepository
+final class DealerRepository extends Repository
 {
-    private Database $db;
-
-    public function __construct(Database $db)
-    {
-        $this->db = $db;
-    }
-
     // ── Dealers ───────────────────────────────────────────────────
 
     public function getAll(): array
@@ -107,7 +100,7 @@ final class DealerRepository
         $this->db->execute(
             'INSERT INTO `GeneralManagers` (`dealer_id`, `name`, `email`, `created_at`)
              VALUES (?, ?, ?, NOW())',
-            [$dealerId, $name, strtolower(trim($email))]
+            [$dealerId, $name, Helpers::normalizeEmail($email)]
         );
         return (int)$this->db->lastInsertId();
     }
@@ -116,7 +109,7 @@ final class DealerRepository
     {
         $this->db->execute(
             'UPDATE `GeneralManagers` SET `name` = ?, `email` = ? WHERE `id` = ?',
-            [$name, strtolower(trim($email)), $id]
+            [$name, Helpers::normalizeEmail($email), $id]
         );
     }
 
@@ -131,12 +124,12 @@ final class DealerRepository
     /** All GM emails for a dealer (non-empty only). */
     public function getGmEmails(int $dealerId): array
     {
-        $rows = $this->db->fetchAll(
+        return $this->db->fetchColumn(
             'SELECT `email` FROM `GeneralManagers`
              WHERE `dealer_id` = ? AND `email` != ""',
-            [$dealerId]
+            [$dealerId],
+            'email'
         );
-        return array_column($rows, 'email');
     }
 
     // ── Display token ─────────────────────────────────────────────

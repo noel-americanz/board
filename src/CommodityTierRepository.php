@@ -5,15 +5,8 @@ declare(strict_types=1);
  * CRUD for per-dealer commodity tier bonuses.
  * Each tier: "if >= min_green categories are green, add bonus_amount %"
  */
-final class CommodityTierRepository
+final class CommodityTierRepository extends Repository
 {
-    private Database $db;
-
-    public function __construct(Database $db)
-    {
-        $this->db = $db;
-    }
-
     /** All tiers for a dealer, sorted ascending by min_green. */
     public function getAll(int $dealerId): array
     {

@@ -95,10 +95,10 @@ final class CommodityParser
     private static function countForAdvisor(string $text, string $empNum, string $prefixesCsv): int
     {
         $total    = 0;
-        $prefixes = array_filter(array_map('trim', explode(',', $prefixesCsv)));
+        $prefixes = Helpers::splitCsv($prefixesCsv, true);
 
         foreach ($prefixes as $prefix) {
-            $prefix  = preg_quote(strtoupper(trim($prefix)), '/');
+            $prefix  = preg_quote($prefix, '/');
             $empNum  = preg_quote($empNum, '/');
             preg_match_all("/{$empNum}\s+{$prefix}-/i", $text, $matches);
             $total  += count($matches[0] ?? []);

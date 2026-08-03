@@ -1,15 +1,8 @@
 <?php
 declare(strict_types=1);
 
-final class SettingsRepository
+final class SettingsRepository extends Repository
 {
-    private Database $db;
-
-    public function __construct(Database $db)
-    {
-        $this->db = $db;
-    }
-
     // ── Board minimums ────────────────────────────────────────────
 
     public function getBoardSettings(int $dealerId): array
@@ -39,12 +32,7 @@ final class SettingsRepository
     {
         $holidayCsv = implode(',', (array)($post['holidays'] ?? []));
 
-        $existing = $this->db->fetchOne(
-            'SELECT id FROM `Board` WHERE `dealer_id` = ?',
-            [$dealerId]
-        );
-
-        if ($existing) {
+        if ($this->existsForDealer('Board', $dealerId)) {
             $this->db->execute(
                 'UPDATE `Board` SET
                     `RO_TRACK` = ?, `TIRES` = ?, `CXI`  = ?, `HRSRO`  = ?,
@@ -86,11 +74,7 @@ final class SettingsRepository
 
     public function saveEmailList(int $dealerId, string $emails): void
     {
-        $existing = $this->db->fetchOne(
-            'SELECT id FROM `Emails` WHERE `dealer_id` = ?',
-            [$dealerId]
-        );
-        if ($existing) {
+        if ($this->existsForDealer('Emails', $dealerId)) {
             $this->db->execute(
                 'UPDATE `Emails` SET `EMAILS` = ? WHERE `dealer_id` = ?',
                 [$emails, $dealerId]
@@ -138,11 +122,7 @@ final class SettingsRepository
 
     public function saveHtmlCache(int $dealerId, string $tableHtml, string $headerHtml, string $fontColor): void
     {
-        $existing = $this->db->fetchOne(
-            'SELECT id FROM `HTML` WHERE `dealer_id` = ?',
-            [$dealerId]
-        );
-        if ($existing) {
+        if ($this->existsForDealer('HTML', $dealerId)) {
             $this->db->execute(
                 'UPDATE `HTML` SET
                     `TABLE_HTML`  = ?,
@@ -173,7 +153,7 @@ final class SettingsRepository
         ];
 
         $holidays = [];
-        foreach (array_filter(array_map('trim', explode(',', strtolower($csv)))) as $p) {
+        foreach (Helpers::splitCsv(strtolower($csv)) as $p) {
             if (in_array($p, $named, true)) {
                 $holidays[] = $p;
             } elseif (str_contains($p, '-01-01'))    $holidays[] = 'new_years';
